@@ -823,7 +823,15 @@ window.addEventListener("beforeinstallprompt", (event) => {
 });
 
 if ("serviceWorker" in navigator && location.protocol !== "file:") {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js").catch((error) => console.warn("Offline mode unavailable", error)));
+  let refreshingForUpdate = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (refreshingForUpdate) return;
+    refreshingForUpdate = true;
+    location.reload();
+  });
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js")
+    .then((registration) => registration.update())
+    .catch((error) => console.warn("Offline mode unavailable", error)));
 }
 
 saveState();
