@@ -21,6 +21,7 @@ export const DEFAULT_RECIPES = [
     name: "Challah buns",
     status: "Established dough · egg-free",
     ingredients: { Starter: 400, Water: 460, Flour: 1000, Salt: 24, Honey: 120, "Avocado oil": 84 },
+    finishingIngredients: { "Maple syrup": 40, Aquafaba: 30, "Olive oil": 9 },
     oven: "375°F · 18–23 min",
     internal: "195–200°F",
     bulk: "75–100% growth",
@@ -30,6 +31,7 @@ export const DEFAULT_RECIPES = [
     name: "Raisin challah buns",
     status: "Established dough · egg-free",
     ingredients: { Starter: 400, Water: 460, Flour: 1000, Salt: 24, Honey: 120, "Avocado oil": 84, "Golden raisins": 330 },
+    finishingIngredients: { "Maple syrup": 40, Aquafaba: 30, "Olive oil": 9 },
     oven: "375°F · 18–23 min",
     internal: "195–200°F",
     bulk: "75–100% growth",
@@ -59,11 +61,12 @@ const clone = (value) => JSON.parse(JSON.stringify(value));
 
 export function createInitialState() {
   return {
-    version: 2,
+    version: 3,
     recipes: clone(DEFAULT_RECIPES),
     batches: [],
     orders: [],
-    costs: {},
+    costs: { Aquafaba: 0 },
+    labor: { hourlyRate: "", minutesByRecipe: {} },
     settings: { defaultPieceWeight: 96 }
   };
 }
@@ -73,17 +76,34 @@ export function normalizeState(candidate) {
   if (!candidate || typeof candidate !== "object") return fallback;
 
   const recipes = Array.isArray(candidate.recipes)
-    ? candidate.recipes.filter((recipe) => recipe && typeof recipe.name === "string" && recipe.ingredients && typeof recipe.ingredients === "object")
+    ? candidate.recipes
+      .filter((recipe) => recipe && typeof recipe.name === "string" && recipe.ingredients && typeof recipe.ingredients === "object")
+      .map((recipe) => {
+        const migrated = clone(recipe);
+        if (["Challah buns", "Raisin challah buns"].includes(migrated.name) && !migrated.finishingIngredients) {
+          migrated.finishingIngredients = { "Maple syrup": 40, Aquafaba: 30, "Olive oil": 9 };
+        }
+        return migrated;
+      })
     : [];
 
   if (!recipes.length) return fallback;
 
+  const costs = candidate.costs && typeof candidate.costs === "object" ? { ...candidate.costs } : {};
+  if (costs.Aquafaba === undefined) costs.Aquafaba = 0;
+
   return {
-    version: 2,
+    version: 3,
     recipes,
     batches: Array.isArray(candidate.batches) ? candidate.batches : [],
     orders: Array.isArray(candidate.orders) ? candidate.orders : [],
-    costs: candidate.costs && typeof candidate.costs === "object" ? candidate.costs : {},
+    costs,
+    labor: {
+      hourlyRate: candidate.labor?.hourlyRate ?? "",
+      minutesByRecipe: candidate.labor?.minutesByRecipe && typeof candidate.labor.minutesByRecipe === "object"
+        ? candidate.labor.minutesByRecipe
+        : {}
+    },
     settings: {
       defaultPieceWeight: positiveNumber(candidate.settings?.defaultPieceWeight, 96)
     }
@@ -119,7 +139,11 @@ export function scaleRecipe(recipe, { mode = "count", amount, pieceWeight = 96 }
   const ingredients = Object.fromEntries(
     Object.entries(recipe.ingredients).map(([name, value]) => [name, Number(value) * factor])
   );
+  const finishingIngredients = Object.fromEntries(
+    Object.entries(recipe.finishingIngredients || {}).map(([name, value]) => [name, Number(value) * factor])
+  );
   const total = sumIngredients(ingredients);
+  const finishingTotal = sumIngredients(finishingIngredients);
   const yieldCount = mode === "count"
     ? requestedAmount
     : Math.max(2, Math.round(total / targetWeight / 2) * 2);
@@ -132,7 +156,9 @@ export function scaleRecipe(recipe, { mode = "count", amount, pieceWeight = 96 }
 
   return {
     ingredients,
+    finishingIngredients,
     total,
+    finishingTotal,
     yieldCount,
     pieceWeight: total / yieldCount,
     hydration,
@@ -158,21 +184,32 @@ export function calculateStarter({ needed, reserve, seed }) {
   };
 }
 
-export function calculateUnitCost(recipe, costs, pieceWeight, sellingPrice = 0) {
+export function calculateUnitCost(recipe, costs, pieceWeight, sellingPrice = 0, labor = {}) {
   if (!recipe?.ingredients) throw new Error("Choose a valid recipe.");
   const weight = positiveNumber(pieceWeight);
   if (!weight) throw new Error("Enter a positive piece weight.");
 
-  const missing = Object.keys(recipe.ingredients).filter((name) => costs[name] === undefined || costs[name] === "");
-  const batchCost = Object.entries(recipe.ingredients).reduce(
+  const costedIngredients = { ...recipe.ingredients, ...(recipe.finishingIngredients || {}) };
+  const missing = Object.keys(costedIngredients).filter((name) => costs[name] === undefined || costs[name] === "");
+  const batchCost = Object.entries(costedIngredients).reduce(
     (total, [name, grams]) => total + Number(grams) * (Number(costs[name]) || 0) / 1000,
     0
   );
-  const unitCost = batchCost * weight / sumIngredients(recipe.ingredients);
+  const batchYield = sumIngredients(recipe.ingredients) / weight;
+  const unitCost = batchCost / batchYield;
+  const hourlyRate = Math.max(0, Number(labor.hourlyRate) || 0);
+  const activeMinutes = Math.max(0, Number(labor.activeMinutes) || 0);
+  const laborBatchCost = hourlyRate * activeMinutes / 60;
+  const laborUnitCost = laborBatchCost / batchYield;
+  const totalUnitCost = unitCost + laborUnitCost;
   return {
     missing,
     unitCost,
-    margin: Number(sellingPrice || 0) - unitCost
+    laborUnitCost,
+    laborBatchCost,
+    totalUnitCost,
+    batchYield,
+    margin: Number(sellingPrice || 0) - totalUnitCost
   };
 }
 

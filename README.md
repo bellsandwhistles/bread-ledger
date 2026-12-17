@@ -11,6 +11,8 @@ A private-by-default production journal for a home bakery. It scales recipes, re
 - Starter feeding calculator
 - Customer order, payment, and fulfillment tracking
 - Ingredient cost and per-piece margin calculator
+- Recipe-specific active labor cost using a reusable hourly rate
+- Separately scaled challah glaze included in recipe costs without changing dough weight
 - JSON backup and restore
 - Installable progressive web app with offline support
 

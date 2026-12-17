@@ -26,6 +26,14 @@ test("scales a recipe to exact count and piece weight", () => {
   assert.ok(result.hydration > 71 && result.hydration < 73);
 });
 
+test("scales challah glaze without reducing target dough weight", () => {
+  const result = scaleRecipe(DEFAULT_RECIPES[2], { mode: "count", amount: 22, pieceWeight: 96 });
+  assert.equal(Math.round(result.total), 2112);
+  assert.equal(result.yieldCount, 22);
+  assert.ok(result.finishingTotal > 70);
+  assert.ok(result.finishingIngredients["Maple syrup"] > 40);
+});
+
 test("scales by starter and rounds yield to an even number", () => {
   const result = scaleRecipe(DEFAULT_RECIPES[2], { mode: "starter", amount: 200, pieceWeight: 96 });
   assert.equal(result.ingredients.Starter, 200);
@@ -46,12 +54,40 @@ test("calculates ingredient cost per piece", () => {
   const result = calculateUnitCost(recipe, { Flour: 2, Water: 0, Salt: 1 }, 100, 1.5);
   assert.equal(result.missing.length, 0);
   assert.ok(result.unitCost > 0.11 && result.unitCost < 0.12);
+  assert.equal(result.totalUnitCost, result.unitCost);
   assert.ok(result.margin > 1.38);
+});
+
+test("includes finishing ingredients and active labor in true cost", () => {
+  const recipe = {
+    ingredients: { Flour: 1000, Water: 700, Salt: 20 },
+    finishingIngredients: { "Maple syrup": 40 }
+  };
+  const result = calculateUnitCost(
+    recipe,
+    { Flour: 2, Water: 0, Salt: 1, "Maple syrup": 10 },
+    100,
+    3,
+    { hourlyRate: 30, activeMinutes: 60 }
+  );
+  assert.ok(result.unitCost > 0.14 && result.unitCost < 0.15);
+  assert.ok(result.laborUnitCost > 1.74 && result.laborUnitCost < 1.75);
+  assert.ok(result.totalUnitCost > 1.88 && result.totalUnitCost < 1.90);
+  assert.ok(result.margin > 1.10 && result.margin < 1.12);
 });
 
 test("normalizes legacy state and fills settings", () => {
   const state = normalizeState({ recipes: DEFAULT_RECIPES, batches: [], orders: [], costs: {} });
-  assert.equal(state.version, 2);
+  assert.equal(state.version, 3);
   assert.equal(state.settings.defaultPieceWeight, 96);
+  assert.equal(state.costs.Aquafaba, 0);
+  assert.deepEqual(state.labor, { hourlyRate: "", minutesByRecipe: {} });
   assert.equal(sumIngredients(state.recipes[0].ingredients), 3642);
+});
+
+test("adds challah finishing glaze when migrating an older ledger", () => {
+  const legacyRecipe = { ...DEFAULT_RECIPES[2] };
+  delete legacyRecipe.finishingIngredients;
+  const state = normalizeState({ recipes: [legacyRecipe], batches: [], orders: [], costs: {} });
+  assert.deepEqual(state.recipes[0].finishingIngredients, { "Maple syrup": 40, Aquafaba: 30, "Olive oil": 9 });
 });

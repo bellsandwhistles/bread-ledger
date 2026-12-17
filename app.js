@@ -8,8 +8,8 @@ import {
   sumIngredients
 } from "./core.js";
 
-const STORAGE_KEY = "breadledger-v2";
-const LEGACY_KEY = "breadledger-v1";
+const STORAGE_KEY = "breadledger-v3";
+const LEGACY_KEYS = ["breadledger-v2", "breadledger-v1"];
 const STAGES = ["Mixed", "Fold 1", "Fold 2", "Fold 3", "Fold 4", "Bulk check", "Refrigerated", "Shaped", "Final proof", "Baked", "Completed"];
 const VIEW_COPY = {
   dashboard: ["Today", "Your bake, at a glance"],
@@ -32,8 +32,10 @@ function loadState() {
   try {
     const current = localStorage.getItem(STORAGE_KEY);
     if (current) return normalizeState(JSON.parse(current));
-    const legacy = localStorage.getItem(LEGACY_KEY);
-    if (legacy) return normalizeState(JSON.parse(legacy));
+    for (const key of LEGACY_KEYS) {
+      const legacy = localStorage.getItem(key);
+      if (legacy) return normalizeState(JSON.parse(legacy));
+    }
   } catch (error) {
     console.warn("Could not read saved Bread Ledger data", error);
   }
@@ -183,6 +185,7 @@ function scaleResultMarkup() {
     <table class="ingredient-list"><thead><tr><th>Ingredient</th><th>Weight</th></tr></thead><tbody>
       ${Object.entries(result.ingredients).map(([name, grams]) => `<tr><td>${esc(name)}</td><td>${fmt(grams)} g</td></tr>`).join("")}
     </tbody></table>
+    ${Object.keys(result.finishingIngredients).length ? `<h3 style="margin:22px 0 4px">Finishing glaze</h3><p class="muted small" style="margin-top:0">Scaled separately and not included in the target dough weight.</p><table class="ingredient-list"><tbody>${Object.entries(result.finishingIngredients).map(([name, grams]) => `<tr><td>${esc(name)}</td><td>${fmt(grams)} g</td></tr>`).join("")}</tbody></table>` : ""}
     <p class="muted small">${fmt(result.hydration)}% hydration (starter assumed 100% hydration). ${ui.scale.mode === "count" ? "" : "Yield is rounded to the nearest even count."}</p>`;
   } catch (error) {
     return `<div class="callout"><div aria-hidden="true">!</div><p>${esc(error.message)}</p></div>`;
@@ -239,6 +242,7 @@ function batchCard(batch) {
     </div>
     <details><summary>Recipe snapshot & baking instructions</summary><div class="details-body">
       <table class="ingredient-list"><tbody>${Object.entries(batch.ingredients || {}).map(([name, grams]) => `<tr><td>${esc(name)}</td><td>${fmt(grams)} g</td></tr>`).join("")}</tbody></table>
+      ${Object.keys(batch.finishingIngredients || {}).length ? `<h3 style="margin:20px 0 4px">Finishing glaze</h3><table class="ingredient-list"><tbody>${Object.entries(batch.finishingIngredients).map(([name, grams]) => `<tr><td>${esc(name)}</td><td>${fmt(grams)} g</td></tr>`).join("")}</tbody></table>` : ""}
       <p>${esc(batch.recipe?.method)}</p><p><strong>Bulk:</strong> ${esc(batch.recipe?.bulk)}</p><p><strong>Oven:</strong> ${esc(batch.recipe?.oven || batch.recipe?.temp)} · ${esc(batch.recipe?.internal)} internal</p>
     </div></details>
     <div class="batch-controls" style="margin-top:18px">
@@ -305,15 +309,29 @@ function ordersView() {
 }
 
 function allIngredientNames() {
-  return [...new Set(state.recipes.flatMap((recipe) => Object.keys(recipe.ingredients || {})))].sort((a, b) => a.localeCompare(b));
+  return [...new Set(state.recipes.flatMap((recipe) => [
+    ...Object.keys(recipe.ingredients || {}),
+    ...Object.keys(recipe.finishingIngredients || {})
+  ]))].sort((a, b) => a.localeCompare(b));
+}
+
+function selectedCostRecipe() {
+  return state.recipes[ui.costRecipeIndex] || state.recipes[0];
+}
+
+function activeLaborMinutes() {
+  return state.labor.minutesByRecipe[selectedCostRecipe()?.name] ?? "";
 }
 
 function costResultMarkup() {
   try {
-    const recipe = state.recipes[ui.costRecipeIndex] || state.recipes[0];
-    const result = calculateUnitCost(recipe, state.costs, ui.costPieceWeight, ui.sellingPrice);
+    const recipe = selectedCostRecipe();
+    const result = calculateUnitCost(recipe, state.costs, ui.costPieceWeight, ui.sellingPrice, {
+      hourlyRate: state.labor.hourlyRate,
+      activeMinutes: activeLaborMinutes()
+    });
     if (result.missing.length) return `<div class="callout"><div aria-hidden="true">i</div><p><b>Add ${result.missing.length} price${result.missing.length === 1 ? "" : "s"} to finish</b>Missing: ${esc(result.missing.join(", "))}</p></div>`;
-    return `<div class="scale-summary"><div><span>Ingredient cost</span><strong>${money(result.unitCost)}</strong></div><div><span>Selling price</span><strong>${ui.sellingPrice === "" ? "—" : money(ui.sellingPrice)}</strong></div><div><span>Ingredient margin</span><strong>${ui.sellingPrice === "" ? "—" : money(result.margin)}</strong></div></div><p class="muted small">Margin shown before labor, packaging, utilities, transaction fees, and overhead.</p>`;
+    return `<div class="scale-summary"><div><span>Ingredients</span><strong>${money(result.unitCost)}</strong></div><div><span>Labor</span><strong>${money(result.laborUnitCost)}</strong></div><div><span>True cost</span><strong>${money(result.totalUnitCost)}</strong></div></div><div class="callout"><div aria-hidden="true">$</div><p><b>${ui.sellingPrice === "" ? "Add a selling price" : `${money(result.margin)} margin per piece`}</b>${fmt(result.batchYield)} pieces per base batch · ${money(result.laborBatchCost)} labor per batch${ui.sellingPrice === "" ? "" : ` · ${money(ui.sellingPrice)} selling price`}</p></div><p class="muted small">True cost includes ingredients and active labor. Packaging, utilities, transaction fees, and overhead are not yet included.</p>`;
   } catch (error) {
     return `<div class="callout"><div aria-hidden="true">!</div><p>${esc(error.message)}</p></div>`;
   }
@@ -324,13 +342,13 @@ function costsView() {
     <div class="grid">
       <section class="panel">
         <div class="panel-head"><div><p class="eyebrow">Price book</p><h2>Cost per kilogram</h2></div></div>
-        <p class="muted small">Use the amount you actually pay, including tax or shipping when helpful. For starter, use its flour cost divided by two or enter a separate estimate.</p>
+        <p class="muted small">Use the amount you actually pay, including tax or shipping when helpful. Aquafaba starts at $0 because it is treated as a chickpea byproduct, but you can change it.</p>
         <div class="form-grid">${allIngredientNames().map((name) => `<div class="field"><label>${esc(name)} ($/kg)</label><input data-field="ingredient-cost" data-name="${esc(name)}" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(state.costs[name] ?? "")}" placeholder="0.00"></div>`).join("")}</div>
       </section>
       <section class="panel wheat">
         <div class="panel-head"><div><p class="eyebrow">Margin check</p><h2>Cost per piece</h2></div></div>
         <div class="field"><label for="cost-recipe">Recipe</label><select id="cost-recipe">${state.recipes.map((recipe, index) => `<option value="${index}" ${index === ui.costRecipeIndex ? "selected" : ""}>${esc(recipe.name)}</option>`).join("")}</select></div>
-        <div class="form-grid"><div class="field"><label for="cost-weight">Piece weight (g)</label><input id="cost-weight" type="number" min="1" value="${esc(ui.costPieceWeight)}"></div><div class="field"><label for="selling-price">Selling price ($)</label><input id="selling-price" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(ui.sellingPrice)}" placeholder="0.00"></div></div>
+        <div class="form-grid"><div class="field"><label for="cost-weight">Piece weight (g)</label><input id="cost-weight" type="number" min="1" value="${esc(ui.costPieceWeight)}"></div><div class="field"><label for="selling-price">Selling price ($)</label><input id="selling-price" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(ui.sellingPrice)}" placeholder="0.00"></div><div class="field"><label for="hourly-rate">Your hourly rate ($)</label><input id="hourly-rate" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(state.labor.hourlyRate)}" placeholder="25.00"></div><div class="field"><label for="active-minutes">Active labor per batch (minutes)</label><input id="active-minutes" type="number" min="0" step="1" inputmode="numeric" value="${esc(activeLaborMinutes())}" placeholder="120"></div></div>
         <div id="cost-result">${costResultMarkup()}</div>
       </section>
     </div>`;
@@ -346,7 +364,7 @@ function backupView() {
     <div class="grid">
       <section class="panel">
         <div class="panel-head"><div><p class="eyebrow">Export</p><h2>Download a full backup</h2></div></div>
-        <p>Your recipes, batches, notes, orders, costs, and compressed photos will be saved as one JSON file.</p>
+        <p>Your recipes, batches, notes, orders, costs, labor settings, and compressed photos will be saved as one JSON file.</p>
         <p class="muted small">Current ledger size: ${size > 1024 * 1024 ? `${fmt(size / 1024 / 1024, 2)} MB` : `${fmt(size / 1024, 1)} KB`}</p>
         <button class="button primary" data-action="export-backup">Download backup</button>
       </section>
@@ -378,12 +396,21 @@ function updateCostResult() {
 function openVariationDialog() {
   const recipe = selectedRecipe();
   let scaled;
-  try { scaled = currentScale().ingredients; } catch { scaled = recipe.ingredients; }
+  let scaledFinishing;
+  try {
+    const result = currentScale();
+    scaled = result.ingredients;
+    scaledFinishing = result.finishingIngredients;
+  } catch {
+    scaled = recipe.ingredients;
+    scaledFinishing = recipe.finishingIngredients || {};
+  }
   dialogContent.innerHTML = `<form id="variation-form" class="dialog-body">
     <div class="dialog-head"><div><p class="eyebrow">Custom recipe</p><h2 id="dialog-title">Save this variation</h2><p class="muted small">The scaled quantities become the new recipe's base batch.</p></div><button class="icon-button" type="button" data-action="close-dialog" aria-label="Close">×</button></div>
     <div class="field"><label for="variation-name">Recipe name</label><input id="variation-name" name="name" value="${esc(recipe.name)} variation" required></div>
     <div class="field"><label for="variation-status">Label</label><input id="variation-status" name="status" value="Custom variation"></div>
     <div class="form-grid">${Object.entries(scaled).map(([name, grams]) => `<div class="field"><label>${esc(name)} (g)</label><input data-ingredient="${esc(name)}" type="number" min="0" step="0.1" value="${grams.toFixed(1)}" required></div>`).join("")}</div>
+    ${Object.keys(scaledFinishing).length ? `<h3>Finishing glaze</h3><div class="form-grid">${Object.entries(scaledFinishing).map(([name, grams]) => `<div class="field"><label>${esc(name)} (g)</label><input data-finishing-ingredient="${esc(name)}" type="number" min="0" step="0.1" value="${grams.toFixed(1)}" required></div>`).join("")}</div>` : ""}
     <div class="field"><label for="variation-method">Method</label><textarea id="variation-method" name="method">${esc(recipe.method)}</textarea></div>
     <div class="field"><label for="variation-bulk">Bulk fermentation</label><input id="variation-bulk" name="bulk" value="${esc(recipe.bulk)}"></div>
     <div class="field"><label for="variation-oven">Oven</label><input id="variation-oven" name="oven" value="${esc(recipe.oven || recipe.temp)}"></div>
@@ -443,7 +470,8 @@ document.addEventListener("click", async (event) => {
       const result = currentScale();
       state.batches.unshift({
         id: nextId("batch"), name: recipe.name, recipe: structuredClone(recipe),
-        ingredients: result.ingredients, created: new Date().toISOString(), events: [], notes: "", stage: "Mixed", photo: ""
+        ingredients: result.ingredients, finishingIngredients: result.finishingIngredients,
+        created: new Date().toISOString(), events: [], notes: "", stage: "Mixed", photo: ""
       });
       saveState();
       ui.view = "batches";
@@ -531,6 +559,14 @@ document.addEventListener("input", (event) => {
   if (event.target.id === "starter-seed") { ui.starter.seed = event.target.value; updateStarterResult(); }
   if (event.target.id === "cost-weight") { ui.costPieceWeight = event.target.value; updateCostResult(); }
   if (event.target.id === "selling-price") { ui.sellingPrice = event.target.value; updateCostResult(); }
+  if (event.target.id === "hourly-rate") {
+    state.labor.hourlyRate = event.target.value;
+    saveState(); updateCostResult();
+  }
+  if (event.target.id === "active-minutes") {
+    state.labor.minutesByRecipe[selectedCostRecipe().name] = event.target.value;
+    saveState(); updateCostResult();
+  }
   if (event.target.dataset.field === "ingredient-cost") {
     state.costs[event.target.dataset.name] = event.target.value === "" ? "" : Number(event.target.value);
     saveState(); updateCostResult();
@@ -549,7 +585,7 @@ document.addEventListener("change", async (event) => {
     ui.scale.amount = ui.scale.mode === "count" ? ui.scale.amount : recipe.ingredients[ui.scale.mode === "starter" ? "Starter" : "Flour"] || 1;
     render();
   }
-  if (event.target.id === "cost-recipe") { ui.costRecipeIndex = Number(event.target.value); updateCostResult(); }
+  if (event.target.id === "cost-recipe") { ui.costRecipeIndex = Number(event.target.value); render(); }
 
   const orderCard = event.target.closest("[data-order-id]");
   if (orderCard && ["order-paid", "order-done"].includes(event.target.dataset.field)) {
@@ -604,9 +640,12 @@ document.addEventListener("submit", (event) => {
     const form = new FormData(event.target);
     const ingredients = {};
     event.target.querySelectorAll("[data-ingredient]").forEach((input) => { ingredients[input.dataset.ingredient] = Number(input.value); });
-    if (Object.values(ingredients).some((value) => !Number.isFinite(value) || value < 0)) return toast("Use valid ingredient amounts.");
+    const finishingIngredients = {};
+    event.target.querySelectorAll("[data-finishing-ingredient]").forEach((input) => { finishingIngredients[input.dataset.finishingIngredient] = Number(input.value); });
+    if ([...Object.values(ingredients), ...Object.values(finishingIngredients)].some((value) => !Number.isFinite(value) || value < 0)) return toast("Use valid ingredient amounts.");
     state.recipes.push({
       name: String(form.get("name")).trim(), status: String(form.get("status")).trim() || "Custom variation", ingredients,
+      finishingIngredients,
       method: String(form.get("method")), bulk: String(form.get("bulk")), oven: String(form.get("oven")), internal: String(form.get("internal"))
     });
     ui.recipeIndex = state.recipes.length - 1;
