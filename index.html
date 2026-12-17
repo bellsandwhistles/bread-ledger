@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#264e3b">
+    <meta name="description" content="A calm, practical production journal for a home bakery.">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <meta name="apple-mobile-web-app-title" content="Bread Ledger">
+    <title>The Bread Ledger</title>
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="icon" href="icon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="styles.css">
+  </head>
+  <body>
+    <a class="skip-link" href="#app">Skip to content</a>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <div class="brand">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 32 32" role="img"><path d="M16 28V11m0 6c-5 0-8-3-8-7 5 0 8 3 8 7Zm0-1c5 0 8-3 8-7-5 0-8 3-8 7Zm0-5c-4 0-6-2-6-5 4 0 6 2 6 5Zm0-1c4 0 6-2 6-5-4 0-6 2-6 5Z"/></svg>
+          </span>
+          <div><strong>The Bread Ledger</strong><span>Home bakery journal</span></div>
+        </div>
+        <nav class="app-nav" aria-label="Main navigation">
+          <button data-view="dashboard"><span aria-hidden="true">⌂</span> Today</button>
+          <button data-view="recipes"><span aria-hidden="true">◫</span> Recipes</button>
+          <button data-view="batches"><span aria-hidden="true">◷</span> Batches</button>
+          <button data-view="starter"><span aria-hidden="true">◉</span> Starter</button>
+          <button data-view="orders"><span aria-hidden="true">◇</span> Orders</button>
+          <button data-view="costs"><span aria-hidden="true">$</span> Costs</button>
+          <button data-view="backup"><span aria-hidden="true">⇅</span> Backup</button>
+        </nav>
+        <div class="sidebar-note">
+          <span class="status-dot" aria-hidden="true"></span>
+          Saved on this device
+        </div>
+      </aside>
+
+      <main id="app" tabindex="-1"></main>
+    </div>
+
+    <dialog id="app-dialog" aria-labelledby="dialog-title">
+      <div id="dialog-content"></div>
+    </dialog>
+    <div id="toast" class="toast" role="status" aria-live="polite"></div>
+    <script type="module" src="app.js"></script>
+  </body>
+</html>

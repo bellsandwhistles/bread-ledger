@@ -1,0 +1,182 @@
+export const DEFAULT_RECIPES = [
+  {
+    name: "Regular sourdough rolls",
+    status: "Trial · 72% hydration",
+    ingredients: { Starter: 400, Water: 1307, Flour: 1893, Salt: 42 },
+    oven: "475°F for 10 min with steam; 425°F for 10–15 min without",
+    internal: "205–210°F",
+    bulk: "60–70% growth at 70°F; optional cold bulk 18–24 hours",
+    method: "Mix starter and water; add flour and salt together. Rest 30 minutes; slap folds 5 minutes; four folds 30 minutes apart. Divide, shape, and proof until puffy. Score and bake."
+  },
+  {
+    name: "Plain sourdough loaf",
+    status: "Trial · 76% hydration",
+    ingredients: { Starter: 222, Water: 733, Flour: 1000, Salt: 22 },
+    oven: "475°F · 20 min covered + 20–25 min uncovered",
+    internal: "205–210°F",
+    bulk: "60–75% growth at 70°F",
+    method: "Mix starter and water; add flour and salt together. Rest 30 minutes, slap folds 5 minutes, then four folds 30 minutes apart. Preshape, rest 20 minutes, shape, and cold proof 12–18 hours. Use cassava dusting and a sheet pan below the Dutch oven."
+  },
+  {
+    name: "Challah buns",
+    status: "Established dough · egg-free",
+    ingredients: { Starter: 400, Water: 460, Flour: 1000, Salt: 24, Honey: 120, "Avocado oil": 84 },
+    oven: "375°F · 18–23 min",
+    internal: "195–200°F",
+    bulk: "75–100% growth",
+    method: "Mix starter, water, and honey; add flour and salt together, then oil. Knead 5–8 minutes; rest 30 minutes; two folds 30 minutes apart. Shape and proof until puffy at 76°F. Wash before baking with maple syrup, aquafaba, and olive oil in a 40:30:9 ratio."
+  },
+  {
+    name: "Raisin challah buns",
+    status: "Established dough · egg-free",
+    ingredients: { Starter: 400, Water: 460, Flour: 1000, Salt: 24, Honey: 120, "Avocado oil": 84, "Golden raisins": 330 },
+    oven: "375°F · 18–23 min",
+    internal: "195–200°F",
+    bulk: "75–100% growth",
+    method: "Use the challah method. Soak raisins 15 minutes, drain and pat dry, then add during the first fold. Tuck raisins inside while shaping. Wash with maple syrup, aquafaba, and olive oil in a 40:30:9 ratio. Actual dough weight may increase after soaking."
+  },
+  {
+    name: "Pretzel buns",
+    status: "Established · Laugenbrötchen",
+    ingredients: { Starter: 240, Water: 630, Flour: 1200, Salt: 26, Honey: 20, "Avocado oil": 66 },
+    oven: "425°F · 18–23 min",
+    internal: "200–205°F",
+    bulk: "50–60% growth; optional cold bulk",
+    method: "Mix starter, water, and honey; add flour and salt together, then oil. Knead 8–10 minutes; rest 30 minutes; two folds 30 minutes apart. Shape, proof until puffy, then chill uncovered 45–60 minutes. Dip 30 seconds in a baked-baking-soda bath (40g sodium carbonate per liter of water). Use gloves, goggles, stainless steel, and a gentle simmer. Score, salt, and bake without steam."
+  },
+  {
+    name: "Croissant buns",
+    status: "Trial · salted grated butter",
+    ingredients: { Starter: 240, Water: 610, Flour: 1000, Salt: 20, "Salted butter": 226 },
+    oven: "Trial: 425°F for 10 min; 350°F for 15–20 min, checking early",
+    internal: "200–205°F",
+    bulk: "60–70% growth; keep below 75°F",
+    method: "Mix starter and water; add flour and salt together. Knead 5 minutes; rest 30 minutes; four folds 30 minutes apart. Add half of the frozen grated butter at the second fold and half at the third. Shape gently; proof until puffy, then chill covered overnight. Bake cold if fully proofed. Schedule is experimental."
+  }
+];
+
+const clone = (value) => JSON.parse(JSON.stringify(value));
+
+export function createInitialState() {
+  return {
+    version: 2,
+    recipes: clone(DEFAULT_RECIPES),
+    batches: [],
+    orders: [],
+    costs: {},
+    settings: { defaultPieceWeight: 96 }
+  };
+}
+
+export function normalizeState(candidate) {
+  const fallback = createInitialState();
+  if (!candidate || typeof candidate !== "object") return fallback;
+
+  const recipes = Array.isArray(candidate.recipes)
+    ? candidate.recipes.filter((recipe) => recipe && typeof recipe.name === "string" && recipe.ingredients && typeof recipe.ingredients === "object")
+    : [];
+
+  if (!recipes.length) return fallback;
+
+  return {
+    version: 2,
+    recipes,
+    batches: Array.isArray(candidate.batches) ? candidate.batches : [],
+    orders: Array.isArray(candidate.orders) ? candidate.orders : [],
+    costs: candidate.costs && typeof candidate.costs === "object" ? candidate.costs : {},
+    settings: {
+      defaultPieceWeight: positiveNumber(candidate.settings?.defaultPieceWeight, 96)
+    }
+  };
+}
+
+export function positiveNumber(value, fallback = 0) {
+  const number = Number(value);
+  return Number.isFinite(number) && number > 0 ? number : fallback;
+}
+
+export function sumIngredients(ingredients) {
+  return Object.values(ingredients || {}).reduce((total, value) => total + (Number(value) || 0), 0);
+}
+
+export function scaleRecipe(recipe, { mode = "count", amount, pieceWeight = 96 }) {
+  if (!recipe?.ingredients) throw new Error("Choose a valid recipe.");
+  const requestedAmount = positiveNumber(amount);
+  const targetWeight = positiveNumber(pieceWeight);
+  if (!requestedAmount || !targetWeight) throw new Error("Enter positive amounts.");
+
+  const totalBase = sumIngredients(recipe.ingredients);
+  const scaleKey = mode === "starter" ? "Starter" : "Flour";
+  const baseAmount = Number(recipe.ingredients[scaleKey]);
+
+  if (mode !== "count" && !(baseAmount > 0)) {
+    throw new Error(`This recipe has no ${scaleKey.toLowerCase()} amount to scale from.`);
+  }
+
+  const factor = mode === "count"
+    ? requestedAmount * targetWeight / totalBase
+    : requestedAmount / baseAmount;
+  const ingredients = Object.fromEntries(
+    Object.entries(recipe.ingredients).map(([name, value]) => [name, Number(value) * factor])
+  );
+  const total = sumIngredients(ingredients);
+  const yieldCount = mode === "count"
+    ? requestedAmount
+    : Math.max(2, Math.round(total / targetWeight / 2) * 2);
+  const starter = Number(ingredients.Starter) || 0;
+  const flour = Number(ingredients.Flour) || 0;
+  const water = Number(ingredients.Water) || 0;
+  const hydration = flour + starter / 2 > 0
+    ? (water + starter / 2) / (flour + starter / 2) * 100
+    : 0;
+
+  return {
+    ingredients,
+    total,
+    yieldCount,
+    pieceWeight: total / yieldCount,
+    hydration,
+    factor
+  };
+}
+
+export function calculateStarter({ needed, reserve, seed }) {
+  const recipeNeed = Number(needed);
+  const savedReserve = Number(reserve);
+  const existing = Number(seed);
+  const target = recipeNeed + savedReserve;
+  if (![recipeNeed, savedReserve, existing].every(Number.isFinite) || recipeNeed < 0 || savedReserve < 0 || existing <= 0 || existing > target) {
+    throw new Error("Use a positive seed amount no larger than the total starter target.");
+  }
+  const flour = (target - existing) / 2;
+  return {
+    target,
+    seed: existing,
+    flour,
+    water: flour,
+    ratio: flour / existing
+  };
+}
+
+export function calculateUnitCost(recipe, costs, pieceWeight, sellingPrice = 0) {
+  if (!recipe?.ingredients) throw new Error("Choose a valid recipe.");
+  const weight = positiveNumber(pieceWeight);
+  if (!weight) throw new Error("Enter a positive piece weight.");
+
+  const missing = Object.keys(recipe.ingredients).filter((name) => costs[name] === undefined || costs[name] === "");
+  const batchCost = Object.entries(recipe.ingredients).reduce(
+    (total, [name, grams]) => total + Number(grams) * (Number(costs[name]) || 0) / 1000,
+    0
+  );
+  const unitCost = batchCost * weight / sumIngredients(recipe.ingredients);
+  return {
+    missing,
+    unitCost,
+    margin: Number(sellingPrice || 0) - unitCost
+  };
+}
+
+export function nextId(prefix = "item") {
+  if (globalThis.crypto?.randomUUID) return `${prefix}-${globalThis.crypto.randomUUID()}`;
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+}
