@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  DEFAULT_ACTIVE_MINUTES,
   DEFAULT_RECIPES,
   calculateOrderSubtotal,
   calculateOrderTotal,
@@ -87,19 +88,43 @@ test("prices bundle orders and remaining single rolls", () => {
   assert.equal(six.singles, 1);
 });
 
-test("adds extras to new and legacy order totals", () => {
+test("adds delivery fees and extras to multi-item and legacy order totals", () => {
+  assert.equal(calculateOrderTotal({ items: [{ subtotal: 15 }, { subtotal: 9 }], deliveryFee: 4, extra: 5 }), 33);
   assert.equal(calculateOrderTotal({ subtotal: 15, extra: 5 }), 20);
   assert.equal(calculateOrderTotal({ units: 6, price: 3, extra: 2 }), 20);
 });
 
 test("normalizes legacy state and fills settings", () => {
   const state = normalizeState({ recipes: DEFAULT_RECIPES, batches: [], orders: [], costs: {} });
-  assert.equal(state.version, 4);
+  assert.equal(state.version, 5);
   assert.equal(state.settings.defaultPieceWeight, 96);
   assert.equal(state.costs.Aquafaba, 0);
-  assert.deepEqual(state.labor, { hourlyRate: "", minutesByRecipe: {} });
+  assert.deepEqual(state.labor, { hourlyRate: "", minutesByRecipe: DEFAULT_ACTIVE_MINUTES });
   assert.deepEqual(state.pricing["Regular sourdough rolls"], { unitPrice: "", bundleQuantity: 5, bundlePrice: 15 });
   assert.equal(sumIngredients(state.recipes[0].ingredients), 3642);
+});
+
+test("migrates a single-item order into a delivery-ready order", () => {
+  const state = normalizeState({
+    recipes: DEFAULT_RECIPES,
+    orders: [{ id: "old", customer: "Bella", product: "Regular sourdough rolls", units: 5, subtotal: 15 }]
+  });
+  assert.equal(state.orders[0].items.length, 1);
+  assert.deepEqual(
+    { product: state.orders[0].items[0].product, units: state.orders[0].items[0].units, subtotal: state.orders[0].items[0].subtotal },
+    { product: "Regular sourdough rolls", units: 5, subtotal: 15 }
+  );
+  assert.equal(state.orders[0].fulfillment, "Pickup");
+  assert.equal(state.orders[0].deliveryFee, 0);
+});
+
+test("preserves a custom labor time while filling other recipe estimates", () => {
+  const state = normalizeState({
+    recipes: DEFAULT_RECIPES,
+    labor: { hourlyRate: 30, minutesByRecipe: { "Regular sourdough rolls": 42 } }
+  });
+  assert.equal(state.labor.minutesByRecipe["Regular sourdough rolls"], 42);
+  assert.equal(state.labor.minutesByRecipe["Pretzel buns"], 60);
 });
 
 test("adds challah finishing glaze when migrating an older ledger", () => {

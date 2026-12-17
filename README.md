@@ -9,12 +9,13 @@ A private-by-default production journal for a home bakery. It scales recipes, re
 - 96 g default bun weight with even-yield rounding
 - Batch journal with stage, dough temperature, growth, notes, and compressed photos
 - Starter feeding calculator
-- Customer order, payment, and fulfillment tracking
+- Multi-item customer orders with pickup or delivery details, fees, payment method, notes, and contact information
 - Ingredient cost and per-piece margin calculator
 - Recipe-specific active labor cost using a reusable hourly rate
 - Separately scaled challah glaze included in recipe costs without changing dough weight
 - Saved single-roll and bundle pricing with margin comparisons
 - Order-level extras and tips, including amounts added after pickup
+- Recipe-specific starting labor estimates (30–60 active minutes) that remain fully adjustable
 - JSON backup and restore
 - Installable progressive web app with offline support
 

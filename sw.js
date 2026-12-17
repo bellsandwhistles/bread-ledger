@@ -1,4 +1,4 @@
-const CACHE = "bread-ledger-v4";
+const CACHE = "bread-ledger-v5";
 const ASSETS = ["./", "./index.html", "./styles.css", "./app.js", "./core.js", "./manifest.webmanifest", "./icon.svg"];
 
 self.addEventListener("install", (event) => {

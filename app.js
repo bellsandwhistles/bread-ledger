@@ -1,4 +1,5 @@
 import {
+  DEFAULT_ACTIVE_MINUTES,
   calculateOrderSubtotal,
   calculateOrderTotal,
   calculateStarter,
@@ -10,8 +11,8 @@ import {
   sumIngredients
 } from "./core.js";
 
-const STORAGE_KEY = "breadledger-v4";
-const LEGACY_KEYS = ["breadledger-v3", "breadledger-v2", "breadledger-v1"];
+const STORAGE_KEY = "breadledger-v5";
+const LEGACY_KEYS = ["breadledger-v4", "breadledger-v3", "breadledger-v2", "breadledger-v1"];
 const STAGES = ["Mixed", "Fold 1", "Fold 2", "Fold 3", "Fold 4", "Bulk check", "Refrigerated", "Shaped", "Final proof", "Baked", "Completed"];
 const VIEW_COPY = {
   dashboard: ["Today", "Your bake, at a glance"],
@@ -92,6 +93,24 @@ function formatDate(value, options = {}) {
   }).format(date);
 }
 
+function orderItems(order) {
+  if (Array.isArray(order?.items) && order.items.length) return order.items;
+  if (!order?.product) return [];
+  const legacySubtotal = Number.isFinite(Number(order.subtotal))
+    ? Number(order.subtotal)
+    : Number(order.units || 0) * Number(order.price || 0);
+  return [{ product: order.product, units: Number(order.units) || 1, subtotal: legacySubtotal }];
+}
+
+function orderItemsSummary(order) {
+  const items = orderItems(order);
+  return items.length ? items.map((item) => `${Number(item.units) || 0} × ${item.product}`).join(" · ") : "No items";
+}
+
+function orderItemsSubtotal(order) {
+  return orderItems(order).reduce((total, item) => total + (Number(item.subtotal) || 0), 0);
+}
+
 function pageHead(view, action = "") {
   const [eyebrow, title] = VIEW_COPY[view];
   return `<header class="page-head"><div><p class="eyebrow">${eyebrow}</p><h1>${title}</h1></div>${action}</header>`;
@@ -157,7 +176,7 @@ function dashboardView() {
       <section class="panel flat">
         <div class="panel-head"><div><p class="eyebrow">Next up</p><h2>Upcoming pickups</h2></div><button class="button small-button ghost" data-view="orders">View all</button></div>
         ${upcomingOrders.length ? `<div class="list">${upcomingOrders.map((order) => `
-          <div class="list-item"><div><strong>${esc(order.customer)}</strong><p>${esc(order.units)} × ${esc(order.product)} · ${formatDate(order.pickup, { time: true })}</p></div><span class="badge ${order.paid ? "" : "warm"}">${order.paid ? "Paid" : "Unpaid"}</span></div>`).join("")}</div>` : emptyInline("No open pickups", "New customer orders will appear here.")}
+          <div class="list-item"><div><strong>${esc(order.customer)}</strong><p>${esc(orderItemsSummary(order))} · ${formatDate(order.pickup, { time: true })}</p></div><span class="badge ${order.paid ? "" : "warm"}">${order.paid ? "Paid" : "Unpaid"}</span></div>`).join("")}</div>` : emptyInline("No open pickups", "New customer orders will appear here.")}
       </section>
     </div>`;
 }
@@ -298,11 +317,21 @@ function orderPriceNote(product, units) {
   return `Suggested from saved pricing: ${parts.join(" + ")} = ${money(suggestion.subtotal)}.`;
 }
 
-function updateOrderSuggestedPrice() {
-  const product = document.querySelector("#product")?.value;
-  const units = document.querySelector("#units")?.value;
-  const subtotal = document.querySelector("#subtotal");
-  const note = document.querySelector("#order-price-note");
+function orderItemMarkup(item) {
+  return `<div class="order-line" data-order-item data-item-id="${esc(item.id || nextId("draft"))}">
+    <div class="field wide"><label>Recipe</label><select data-field="item-product">${state.recipes.map((recipe) => `<option ${recipe.name === item.product ? "selected" : ""}>${esc(recipe.name)}</option>`).join("")}</select></div>
+    <div class="field"><label>Quantity</label><input data-field="item-units" type="number" min="1" step="1" inputmode="numeric" value="${esc(item.units)}" required></div>
+    <div class="field"><label>Subtotal ($)</label><input data-field="item-subtotal" type="number" min="0" step="0.01" inputmode="decimal" value="${Number.isFinite(Number(item.subtotal)) ? Number(item.subtotal).toFixed(2) : ""}" required></div>
+    <button class="button danger small-button order-line-remove" type="button" data-action="remove-order-item" aria-label="Remove this bread item">Remove</button>
+    <p class="muted small order-price-note" data-role="item-pricing-note">${orderPriceNote(item.product, item.units)}</p>
+  </div>`;
+}
+
+function updateOrderItemSuggestedPrice(row) {
+  const product = row?.querySelector('[data-field="item-product"]')?.value;
+  const units = row?.querySelector('[data-field="item-units"]')?.value;
+  const subtotal = row?.querySelector('[data-field="item-subtotal"]');
+  const note = row?.querySelector('[data-role="item-pricing-note"]');
   if (!product || !subtotal || !note) return;
   const suggestion = suggestedOrderPrice(product, units);
   subtotal.value = suggestion.subtotal ? suggestion.subtotal.toFixed(2) : "";
@@ -315,17 +344,24 @@ function ordersView() {
   const extrasTotal = state.orders.reduce((total, order) => total + (Number(order.extra) || 0), 0);
   const defaultProduct = state.recipes[0]?.name || "";
   const defaultUnits = 6;
-  const defaultSubtotal = suggestedOrderPrice(defaultProduct, defaultUnits).subtotal;
+  const defaultItem = { id: nextId("draft"), product: defaultProduct, units: defaultUnits, subtotal: suggestedOrderPrice(defaultProduct, defaultUnits).subtotal };
   return `${pageHead("orders")}
     <div class="grid">
       <section class="panel">
-        <div class="panel-head"><div><p class="eyebrow">New order</p><h2>Add a customer pickup</h2></div></div>
+        <div class="panel-head"><div><p class="eyebrow">New order</p><h2>Add a customer order</h2></div></div>
         <form id="order-form">
-          <div class="field"><label for="customer">Customer</label><input id="customer" name="customer" autocomplete="name" required></div>
-          <div class="field"><label for="product">Recipe</label><select id="product" name="product">${state.recipes.map((recipe) => `<option>${esc(recipe.name)}</option>`).join("")}</select></div>
-          <div class="form-grid"><div class="field"><label for="units">Quantity</label><input id="units" name="units" type="number" min="1" step="1" value="${defaultUnits}" required></div><div class="field"><label for="subtotal">Order subtotal ($)</label><input id="subtotal" name="subtotal" type="number" min="0" step="0.01" inputmode="decimal" value="${defaultSubtotal || ""}" required></div><div class="field"><label for="extra">Extra / tip ($)</label><input id="extra" name="extra" type="number" min="0" step="0.01" inputmode="decimal" value="0"></div></div>
-          <p id="order-price-note" class="muted small">${orderPriceNote(defaultProduct, defaultUnits)}</p>
-          <div class="field"><label for="pickup">Pickup</label><input id="pickup" name="pickup" type="datetime-local"></div>
+          <div class="form-grid"><div class="field"><label for="customer">Customer</label><input id="customer" name="customer" autocomplete="name" required></div><div class="field"><label for="contact">Phone or contact</label><input id="contact" name="contact" autocomplete="tel" placeholder="Optional"></div></div>
+          <div class="order-items-head"><div><p class="eyebrow">Bread items</p><p class="muted small">Keep every kind of bread for this customer in one order.</p></div><button class="button small-button" type="button" data-action="add-order-item">Add another item</button></div>
+          <div id="order-items">${orderItemMarkup(defaultItem)}</div>
+          <div class="form-grid">
+            <div class="field"><label for="fulfillment">Fulfillment</label><select id="fulfillment" name="fulfillment"><option>Pickup</option><option>Delivery</option></select></div>
+            <div class="field"><label for="pickup">Pickup or delivery time</label><input id="pickup" name="pickup" type="datetime-local"></div>
+            <div class="field wide"><label for="address">Delivery address</label><input id="address" name="address" autocomplete="street-address" placeholder="Optional for pickup"></div>
+            <div class="field"><label for="delivery-fee">Delivery fee ($)</label><input id="delivery-fee" name="deliveryFee" type="number" min="0" step="0.01" inputmode="decimal" value="0"></div>
+            <div class="field"><label for="extra">Extra / tip ($)</label><input id="extra" name="extra" type="number" min="0" step="0.01" inputmode="decimal" value="0"></div>
+            <div class="field"><label for="payment-method">Payment method</label><select id="payment-method" name="paymentMethod"><option value="">Not recorded</option><option>Cash</option><option>Venmo</option><option>Zelle</option><option>Card</option><option>Other</option></select></div>
+            <div class="field wide"><label for="order-notes">Order notes</label><textarea id="order-notes" name="notes" placeholder="Special requests, where to leave it, packaging, allergies…"></textarea></div>
+          </div>
           <button class="button primary" type="submit">Add order</button>
         </form>
       </section>
@@ -335,8 +371,22 @@ function ordersView() {
         <div class="callout" style="margin-top:22px"><div aria-hidden="true">◎</div><p><b>Customer privacy</b>Orders stay only in this browser and are never included in the public GitHub code.</p></div>
       </section>
     </div>
-    <section style="margin-top:28px"><div class="panel-head"><div><p class="eyebrow">Order book</p><h2>Pickups & payments</h2></div></div>
-      ${sorted.length ? `<div class="list">${sorted.map((order) => { const extra = Number(order.extra) || 0; const subtotal = calculateOrderTotal(order) - extra; return `<article class="panel flat" data-order-id="${esc(order.id)}"><div class="panel-head"><div><h3>${esc(order.customer)}</h3><p class="muted small">${esc(order.units)} × ${esc(order.product)} · ${formatDate(order.pickup, { year: true, time: true })}</p>${extra ? `<p class="muted small">${money(subtotal)} order + ${money(extra)} extra</p>` : ""}</div><strong data-order-total>${money(calculateOrderTotal(order))}</strong></div><div class="order-actions"><label class="check-row"><input data-field="order-paid" type="checkbox" ${order.paid ? "checked" : ""}> Paid</label><label class="check-row"><input data-field="order-done" type="checkbox" ${order.done ? "checked" : ""}> Fulfilled</label><label style="margin:0">Extra / tip ($)<input data-field="order-extra" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(extra)}" style="width:110px;margin-left:7px"></label><button class="button danger small-button" data-action="delete-order">Delete</button></div></article>`; }).join("")}</div>` : `<section class="panel">${emptyInline("No orders yet", "Add the first customer order with the form above.")}</section>`}
+    <section style="margin-top:28px"><div class="panel-head"><div><p class="eyebrow">Order book</p><h2>Pickups, deliveries & payments</h2></div></div>
+      ${sorted.length ? `<div class="list">${sorted.map((order) => {
+        const extra = Number(order.extra) || 0;
+        const deliveryFee = Number(order.deliveryFee) || 0;
+        const itemSubtotal = orderItemsSubtotal(order);
+        const detailParts = [order.fulfillment || "Pickup", formatDate(order.pickup, { year: true, time: true })];
+        if (order.paymentMethod) detailParts.push(order.paymentMethod);
+        return `<article class="panel flat" data-order-id="${esc(order.id)}">
+          <div class="panel-head"><div><h3>${esc(order.customer)}</h3><p class="muted small">${esc(detailParts.join(" · "))}</p>${order.contact ? `<p class="muted small">${esc(order.contact)}</p>` : ""}</div><strong data-order-total>${money(calculateOrderTotal(order))}</strong></div>
+          <div class="order-item-summary-list">${orderItems(order).map((item) => `<div class="order-item-summary"><span>${esc(item.units)} × ${esc(item.product)}</span><strong>${money(item.subtotal)}</strong></div>`).join("")}</div>
+          ${order.address ? `<p class="order-detail"><b>Address:</b> ${esc(order.address)}</p>` : ""}
+          ${order.notes ? `<p class="order-detail"><b>Notes:</b> ${esc(order.notes)}</p>` : ""}
+          ${(deliveryFee || extra) ? `<p class="muted small order-breakdown">${money(itemSubtotal)} bread${deliveryFee ? ` + ${money(deliveryFee)} delivery` : ""}${extra ? ` + ${money(extra)} extra` : ""}</p>` : ""}
+          <div class="order-actions"><label class="check-row"><input data-field="order-paid" type="checkbox" ${order.paid ? "checked" : ""}> Paid</label><label class="check-row"><input data-field="order-done" type="checkbox" ${order.done ? "checked" : ""}> Fulfilled</label><label style="margin:0">Extra / tip ($)<input data-field="order-extra" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(extra)}" style="width:110px;margin-left:7px"></label><button class="button danger small-button" data-action="delete-order">Delete</button></div>
+        </article>`;
+      }).join("")}</div>` : `<section class="panel">${emptyInline("No orders yet", "Add the first customer order with the form above.")}</section>`}
     </section>`;
 }
 
@@ -368,6 +418,10 @@ function setSelectedPricing(field, value) {
 
 function activeLaborMinutes() {
   return state.labor.minutesByRecipe[selectedCostRecipe()?.name] ?? "";
+}
+
+function suggestedActiveLaborMinutes() {
+  return DEFAULT_ACTIVE_MINUTES[selectedCostRecipe()?.name] ?? 45;
 }
 
 function costResultMarkup() {
@@ -406,7 +460,8 @@ function costsView() {
       <section class="panel wheat">
         <div class="panel-head"><div><p class="eyebrow">Margin check</p><h2>Cost per piece</h2></div></div>
         <div class="field"><label for="cost-recipe">Recipe</label><select id="cost-recipe">${state.recipes.map((recipe, index) => `<option value="${index}" ${index === ui.costRecipeIndex ? "selected" : ""}>${esc(recipe.name)}</option>`).join("")}</select></div>
-        <div class="form-grid"><div class="field"><label for="cost-weight">Piece weight (g)</label><input id="cost-weight" type="number" min="1" value="${esc(ui.costPieceWeight)}"></div><div class="field"><label for="selling-price">Single-roll price ($)</label><input id="selling-price" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(selectedPricing().unitPrice)}" placeholder="0.00"></div><div class="field"><label for="bundle-quantity">Bundle quantity</label><input id="bundle-quantity" type="number" min="1" step="1" inputmode="numeric" value="${esc(selectedPricing().bundleQuantity)}" placeholder="5"></div><div class="field"><label for="bundle-price">Bundle price ($)</label><input id="bundle-price" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(selectedPricing().bundlePrice)}" placeholder="15.00"></div><div class="field"><label for="hourly-rate">Your hourly rate ($)</label><input id="hourly-rate" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(state.labor.hourlyRate)}" placeholder="25.00"></div><div class="field"><label for="active-minutes">Active labor per batch (minutes)</label><input id="active-minutes" type="number" min="0" step="1" inputmode="numeric" value="${esc(activeLaborMinutes())}" placeholder="120"></div></div>
+        <div class="form-grid"><div class="field"><label for="cost-weight">Piece weight (g)</label><input id="cost-weight" type="number" min="1" value="${esc(ui.costPieceWeight)}"></div><div class="field"><label for="selling-price">Single-roll price ($)</label><input id="selling-price" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(selectedPricing().unitPrice)}" placeholder="0.00"></div><div class="field"><label for="bundle-quantity">Bundle quantity</label><input id="bundle-quantity" type="number" min="1" step="1" inputmode="numeric" value="${esc(selectedPricing().bundleQuantity)}" placeholder="5"></div><div class="field"><label for="bundle-price">Bundle price ($)</label><input id="bundle-price" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(selectedPricing().bundlePrice)}" placeholder="15.00"></div><div class="field"><label for="hourly-rate">Your hourly rate ($)</label><input id="hourly-rate" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(state.labor.hourlyRate)}" placeholder="25.00"></div><div class="field"><label for="active-minutes">Active labor per batch (minutes)</label><input id="active-minutes" type="number" min="0" step="1" inputmode="numeric" value="${esc(activeLaborMinutes())}" placeholder="${esc(suggestedActiveLaborMinutes())}"><button class="button small-button labor-suggestion" type="button" data-action="use-labor-estimate">Use ${esc(suggestedActiveLaborMinutes())}-minute estimate</button></div></div>
+        <p class="muted small">The starting estimate counts hands-on mixing, folds, shaping, finishing, oven handling, and basic cleanup—not fermentation, proofing, or baking time. Adjust it after timing your own process.</p>
         <div id="cost-result">${costResultMarkup()}</div>
       </section>
     </div>`;
@@ -514,6 +569,29 @@ document.addEventListener("click", async (event) => {
   const button = event.target.closest("[data-action]");
   if (!button) return;
   const action = button.dataset.action;
+
+  if (action === "add-order-item") {
+    const product = state.recipes[0]?.name || "";
+    const units = 1;
+    const item = { id: nextId("draft"), product, units, subtotal: suggestedOrderPrice(product, units).subtotal };
+    document.querySelector("#order-items")?.insertAdjacentHTML("beforeend", orderItemMarkup(item));
+    return;
+  }
+
+  if (action === "remove-order-item") {
+    const rows = document.querySelectorAll("[data-order-item]");
+    if (rows.length <= 1) return toast("An order needs at least one bread item.");
+    button.closest("[data-order-item]")?.remove();
+    return;
+  }
+
+  if (action === "use-labor-estimate") {
+    state.labor.minutesByRecipe[selectedCostRecipe().name] = suggestedActiveLaborMinutes();
+    saveState();
+    render();
+    toast("Suggested active labor time applied.");
+    return;
+  }
 
   if (action === "scale-mode") {
     ui.scale.mode = button.dataset.mode;
@@ -636,7 +714,7 @@ document.addEventListener("input", (event) => {
     const batch = state.batches.find((item) => String(item.id) === card?.dataset.batchId);
     if (batch) { batch.notes = event.target.value; saveState(); }
   }
-  if (event.target.id === "units") updateOrderSuggestedPrice();
+  if (event.target.dataset.field === "item-units") updateOrderItemSuggestedPrice(event.target.closest("[data-order-item]"));
 });
 
 document.addEventListener("change", async (event) => {
@@ -647,7 +725,7 @@ document.addEventListener("change", async (event) => {
     render();
   }
   if (event.target.id === "cost-recipe") { ui.costRecipeIndex = Number(event.target.value); render(); }
-  if (event.target.id === "product") updateOrderSuggestedPrice();
+  if (event.target.dataset.field === "item-product") updateOrderItemSuggestedPrice(event.target.closest("[data-order-item]"));
 
   const orderCard = event.target.closest("[data-order-id]");
   if (orderCard && ["order-paid", "order-done", "order-extra"].includes(event.target.dataset.field)) {
@@ -689,13 +767,30 @@ document.addEventListener("submit", (event) => {
   if (event.target.id === "order-form") {
     event.preventDefault();
     const form = new FormData(event.target);
-    const units = Number(form.get("units"));
-    const subtotal = Number(form.get("subtotal"));
+    const items = [...event.target.querySelectorAll("[data-order-item]")].map((row) => ({
+      id: nextId("line"),
+      product: row.querySelector('[data-field="item-product"]').value,
+      units: Number(row.querySelector('[data-field="item-units"]').value),
+      subtotal: Number(row.querySelector('[data-field="item-subtotal"]').value)
+    }));
     const extra = Number(form.get("extra") || 0);
-    if (!Number.isInteger(units) || units <= 0 || !Number.isFinite(subtotal) || subtotal < 0 || !Number.isFinite(extra) || extra < 0) return toast("Enter a valid quantity, subtotal, and extra amount.");
+    const deliveryFee = Number(form.get("deliveryFee") || 0);
+    const invalidItem = items.some((item) => !item.product || !Number.isInteger(item.units) || item.units <= 0 || !Number.isFinite(item.subtotal) || item.subtotal < 0);
+    if (!items.length || invalidItem || !Number.isFinite(extra) || extra < 0 || !Number.isFinite(deliveryFee) || deliveryFee < 0) return toast("Enter valid quantities, subtotals, delivery fee, and extra amount.");
     state.orders.push({
-      id: nextId("order"), customer: String(form.get("customer")).trim(), product: String(form.get("product")),
-      units, subtotal, extra, pickup: String(form.get("pickup") || ""), paid: false, done: false
+      id: nextId("order"),
+      customer: String(form.get("customer")).trim(),
+      contact: String(form.get("contact") || "").trim(),
+      items,
+      fulfillment: String(form.get("fulfillment") || "Pickup"),
+      pickup: String(form.get("pickup") || ""),
+      address: String(form.get("address") || "").trim(),
+      deliveryFee,
+      extra,
+      paymentMethod: String(form.get("paymentMethod") || ""),
+      notes: String(form.get("notes") || "").trim(),
+      paid: false,
+      done: false
     });
     saveState(); render(); toast("Order added.");
   }

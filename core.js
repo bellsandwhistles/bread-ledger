@@ -59,14 +59,23 @@ export const DEFAULT_RECIPES = [
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
 
+export const DEFAULT_ACTIVE_MINUTES = {
+  "Regular sourdough rolls": 50,
+  "Plain sourdough loaf": 30,
+  "Challah buns": 50,
+  "Raisin challah buns": 55,
+  "Pretzel buns": 60,
+  "Croissant buns": 50
+};
+
 export function createInitialState() {
   return {
-    version: 4,
+    version: 5,
     recipes: clone(DEFAULT_RECIPES),
     batches: [],
     orders: [],
     costs: { Aquafaba: 0 },
-    labor: { hourlyRate: "", minutesByRecipe: {} },
+    labor: { hourlyRate: "", minutesByRecipe: clone(DEFAULT_ACTIVE_MINUTES) },
     pricing: {
       "Regular sourdough rolls": { unitPrice: "", bundleQuantity: 5, bundlePrice: 15 }
     },
@@ -100,17 +109,42 @@ export function normalizeState(candidate) {
     pricing["Regular sourdough rolls"] = { unitPrice: "", bundleQuantity: 5, bundlePrice: 15 };
   }
 
+  const orders = Array.isArray(candidate.orders) ? candidate.orders.map((order) => {
+    const legacySubtotal = Number.isFinite(Number(order.subtotal))
+      ? Number(order.subtotal)
+      : Number(order.units || 0) * Number(order.price || 0);
+    const items = Array.isArray(order.items) && order.items.length
+      ? order.items.map((item) => ({
+        id: item.id || nextId("line"),
+        product: String(item.product || ""),
+        units: Number(item.units) || 1,
+        subtotal: Number(item.subtotal) || 0
+      }))
+      : order.product ? [{ id: nextId("line"), product: order.product, units: Number(order.units) || 1, subtotal: legacySubtotal }] : [];
+    return {
+      ...order,
+      items,
+      fulfillment: order.fulfillment || "Pickup",
+      contact: order.contact || "",
+      address: order.address || "",
+      deliveryFee: Number(order.deliveryFee) || 0,
+      extra: Number(order.extra) || 0,
+      paymentMethod: order.paymentMethod || "",
+      notes: order.notes || ""
+    };
+  }) : [];
+
   return {
-    version: 4,
+    version: 5,
     recipes,
     batches: Array.isArray(candidate.batches) ? candidate.batches : [],
-    orders: Array.isArray(candidate.orders) ? candidate.orders : [],
+    orders,
     costs,
     labor: {
       hourlyRate: candidate.labor?.hourlyRate ?? "",
       minutesByRecipe: candidate.labor?.minutesByRecipe && typeof candidate.labor.minutesByRecipe === "object"
-        ? candidate.labor.minutesByRecipe
-        : {}
+        ? { ...DEFAULT_ACTIVE_MINUTES, ...candidate.labor.minutesByRecipe }
+        : clone(DEFAULT_ACTIVE_MINUTES)
     },
     pricing,
     settings: {
@@ -242,8 +276,10 @@ export function calculateOrderSubtotal(units, pricing = {}) {
 
 export function calculateOrderTotal(order) {
   const legacySubtotal = Number(order?.units || 0) * Number(order?.price || 0);
-  const subtotal = Number.isFinite(Number(order?.subtotal)) ? Number(order.subtotal) : legacySubtotal;
-  return subtotal + (Number(order?.extra) || 0);
+  const subtotal = Array.isArray(order?.items) && order.items.length
+    ? order.items.reduce((total, item) => total + (Number(item.subtotal) || 0), 0)
+    : Number.isFinite(Number(order?.subtotal)) ? Number(order.subtotal) : legacySubtotal;
+  return subtotal + (Number(order?.deliveryFee) || 0) + (Number(order?.extra) || 0);
 }
 
 export function nextId(prefix = "item") {
