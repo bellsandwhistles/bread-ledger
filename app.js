@@ -9,7 +9,7 @@ import {
   normalizeState,
   scaleRecipe,
   sumIngredients
-} from "./core.js";
+} from "./core.js?v=6";
 
 const STORAGE_KEY = "breadledger-v5";
 const LEGACY_KEYS = ["breadledger-v4", "breadledger-v3", "breadledger-v2", "breadledger-v1"];
