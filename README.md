@@ -13,6 +13,8 @@ A private-by-default production journal for a home bakery. It scales recipes, re
 - Ingredient cost and per-piece margin calculator
 - Recipe-specific active labor cost using a reusable hourly rate
 - Separately scaled challah glaze included in recipe costs without changing dough weight
+- Saved single-roll and bundle pricing with margin comparisons
+- Order-level extras and tips, including amounts added after pickup
 - JSON backup and restore
 - Installable progressive web app with offline support
 

@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   DEFAULT_RECIPES,
+  calculateOrderSubtotal,
+  calculateOrderTotal,
   calculateStarter,
   calculateUnitCost,
   createInitialState,
@@ -76,12 +78,27 @@ test("includes finishing ingredients and active labor in true cost", () => {
   assert.ok(result.margin > 1.10 && result.margin < 1.12);
 });
 
+test("prices bundle orders and remaining single rolls", () => {
+  const five = calculateOrderSubtotal(5, { unitPrice: "", bundleQuantity: 5, bundlePrice: 15 });
+  assert.deepEqual(five, { subtotal: 15, bundles: 1, singles: 0, unitPrice: 3, bundleQuantity: 5, bundlePrice: 15, hasBundle: true });
+  const six = calculateOrderSubtotal(6, { unitPrice: 3.5, bundleQuantity: 5, bundlePrice: 15 });
+  assert.equal(six.subtotal, 18.5);
+  assert.equal(six.bundles, 1);
+  assert.equal(six.singles, 1);
+});
+
+test("adds extras to new and legacy order totals", () => {
+  assert.equal(calculateOrderTotal({ subtotal: 15, extra: 5 }), 20);
+  assert.equal(calculateOrderTotal({ units: 6, price: 3, extra: 2 }), 20);
+});
+
 test("normalizes legacy state and fills settings", () => {
   const state = normalizeState({ recipes: DEFAULT_RECIPES, batches: [], orders: [], costs: {} });
-  assert.equal(state.version, 3);
+  assert.equal(state.version, 4);
   assert.equal(state.settings.defaultPieceWeight, 96);
   assert.equal(state.costs.Aquafaba, 0);
   assert.deepEqual(state.labor, { hourlyRate: "", minutesByRecipe: {} });
+  assert.deepEqual(state.pricing["Regular sourdough rolls"], { unitPrice: "", bundleQuantity: 5, bundlePrice: 15 });
   assert.equal(sumIngredients(state.recipes[0].ingredients), 3642);
 });
 

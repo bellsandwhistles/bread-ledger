@@ -1,4 +1,6 @@
 import {
+  calculateOrderSubtotal,
+  calculateOrderTotal,
   calculateStarter,
   calculateUnitCost,
   createInitialState,
@@ -8,8 +10,8 @@ import {
   sumIngredients
 } from "./core.js";
 
-const STORAGE_KEY = "breadledger-v3";
-const LEGACY_KEYS = ["breadledger-v2", "breadledger-v1"];
+const STORAGE_KEY = "breadledger-v4";
+const LEGACY_KEYS = ["breadledger-v3", "breadledger-v2", "breadledger-v1"];
 const STAGES = ["Mixed", "Fold 1", "Fold 2", "Fold 3", "Fold 4", "Bulk check", "Refrigerated", "Shaped", "Final proof", "Baked", "Completed"];
 const VIEW_COPY = {
   dashboard: ["Today", "Your bake, at a glance"],
@@ -52,8 +54,7 @@ const ui = {
   scale: { mode: "count", amount: 22, pieceWeight: state.settings.defaultPieceWeight || 96 },
   starter: { needed: 462, reserve: 38, seed: 100 },
   costRecipeIndex: 0,
-  costPieceWeight: state.settings.defaultPieceWeight || 96,
-  sellingPrice: ""
+  costPieceWeight: state.settings.defaultPieceWeight || 96
 };
 
 function saveState(message = "") {
@@ -125,7 +126,7 @@ function render() {
 function dashboardView() {
   const activeBatches = state.batches.filter((batch) => batch.stage !== "Completed");
   const openOrders = state.orders.filter((order) => !order.done);
-  const openRevenue = openOrders.reduce((total, order) => total + Number(order.units) * Number(order.price), 0);
+  const openRevenue = openOrders.reduce((total, order) => total + calculateOrderTotal(order), 0);
   const upcomingOrders = [...openOrders]
     .sort((a, b) => String(a.pickup || "9999").localeCompare(String(b.pickup || "9999")))
     .slice(0, 4);
@@ -283,9 +284,38 @@ function starterView() {
     </div>`;
 }
 
+function suggestedOrderPrice(product, units) {
+  try { return calculateOrderSubtotal(units, pricingForRecipe(product)); }
+  catch { return { subtotal: 0, bundles: 0, singles: Number(units) || 0, unitPrice: 0, hasBundle: false }; }
+}
+
+function orderPriceNote(product, units) {
+  const suggestion = suggestedOrderPrice(product, units);
+  if (!suggestion.subtotal) return "No saved price yet. Enter this order's subtotal or save pricing under Costs.";
+  const parts = [];
+  if (suggestion.bundles) parts.push(`${suggestion.bundles} bundle${suggestion.bundles === 1 ? "" : "s"}`);
+  if (suggestion.singles) parts.push(`${suggestion.singles} single${suggestion.singles === 1 ? "" : "s"} at ${money(suggestion.unitPrice)}`);
+  return `Suggested from saved pricing: ${parts.join(" + ")} = ${money(suggestion.subtotal)}.`;
+}
+
+function updateOrderSuggestedPrice() {
+  const product = document.querySelector("#product")?.value;
+  const units = document.querySelector("#units")?.value;
+  const subtotal = document.querySelector("#subtotal");
+  const note = document.querySelector("#order-price-note");
+  if (!product || !subtotal || !note) return;
+  const suggestion = suggestedOrderPrice(product, units);
+  subtotal.value = suggestion.subtotal ? suggestion.subtotal.toFixed(2) : "";
+  note.textContent = orderPriceNote(product, units);
+}
+
 function ordersView() {
   const sorted = [...state.orders].sort((a, b) => Number(a.done) - Number(b.done) || String(a.pickup || "9999").localeCompare(String(b.pickup || "9999")));
-  const openRevenue = state.orders.filter((order) => !order.done).reduce((total, order) => total + Number(order.units) * Number(order.price), 0);
+  const openRevenue = state.orders.filter((order) => !order.done).reduce((total, order) => total + calculateOrderTotal(order), 0);
+  const extrasTotal = state.orders.reduce((total, order) => total + (Number(order.extra) || 0), 0);
+  const defaultProduct = state.recipes[0]?.name || "";
+  const defaultUnits = 6;
+  const defaultSubtotal = suggestedOrderPrice(defaultProduct, defaultUnits).subtotal;
   return `${pageHead("orders")}
     <div class="grid">
       <section class="panel">
@@ -293,18 +323,20 @@ function ordersView() {
         <form id="order-form">
           <div class="field"><label for="customer">Customer</label><input id="customer" name="customer" autocomplete="name" required></div>
           <div class="field"><label for="product">Recipe</label><select id="product" name="product">${state.recipes.map((recipe) => `<option>${esc(recipe.name)}</option>`).join("")}</select></div>
-          <div class="form-grid"><div class="field"><label for="units">Quantity</label><input id="units" name="units" type="number" min="1" step="1" value="6" required></div><div class="field"><label for="price">Price per piece ($)</label><input id="price" name="price" type="number" min="0" step="0.01" inputmode="decimal" required></div></div>
+          <div class="form-grid"><div class="field"><label for="units">Quantity</label><input id="units" name="units" type="number" min="1" step="1" value="${defaultUnits}" required></div><div class="field"><label for="subtotal">Order subtotal ($)</label><input id="subtotal" name="subtotal" type="number" min="0" step="0.01" inputmode="decimal" value="${defaultSubtotal || ""}" required></div><div class="field"><label for="extra">Extra / tip ($)</label><input id="extra" name="extra" type="number" min="0" step="0.01" inputmode="decimal" value="0"></div></div>
+          <p id="order-price-note" class="muted small">${orderPriceNote(defaultProduct, defaultUnits)}</p>
           <div class="field"><label for="pickup">Pickup</label><input id="pickup" name="pickup" type="datetime-local"></div>
           <button class="button primary" type="submit">Add order</button>
         </form>
       </section>
       <section class="panel flat">
-        <p class="eyebrow">Open order revenue</p><p class="revenue">${money(openRevenue)}</p><p class="muted small">Gross revenue before ingredients, packaging, labor, and utilities.</p>
+        <p class="eyebrow">Open order revenue</p><p class="revenue">${money(openRevenue)}</p><p class="muted small">Includes recorded extras. Gross revenue before ingredients, packaging, labor, and utilities.</p>
+        <p class="eyebrow" style="margin-top:24px">Tips & extras recorded</p><p class="revenue">${money(extrasTotal)}</p>
         <div class="callout" style="margin-top:22px"><div aria-hidden="true">◎</div><p><b>Customer privacy</b>Orders stay only in this browser and are never included in the public GitHub code.</p></div>
       </section>
     </div>
     <section style="margin-top:28px"><div class="panel-head"><div><p class="eyebrow">Order book</p><h2>Pickups & payments</h2></div></div>
-      ${sorted.length ? `<div class="list">${sorted.map((order) => `<article class="panel flat" data-order-id="${esc(order.id)}"><div class="panel-head"><div><h3>${esc(order.customer)}</h3><p class="muted small">${esc(order.units)} × ${esc(order.product)} · ${formatDate(order.pickup, { year: true, time: true })}</p></div><strong>${money(Number(order.units) * Number(order.price))}</strong></div><div class="order-actions"><label class="check-row"><input data-field="order-paid" type="checkbox" ${order.paid ? "checked" : ""}> Paid</label><label class="check-row"><input data-field="order-done" type="checkbox" ${order.done ? "checked" : ""}> Fulfilled</label><button class="button danger small-button" data-action="delete-order">Delete</button></div></article>`).join("")}</div>` : `<section class="panel">${emptyInline("No orders yet", "Add the first customer order with the form above.")}</section>`}
+      ${sorted.length ? `<div class="list">${sorted.map((order) => { const extra = Number(order.extra) || 0; const subtotal = calculateOrderTotal(order) - extra; return `<article class="panel flat" data-order-id="${esc(order.id)}"><div class="panel-head"><div><h3>${esc(order.customer)}</h3><p class="muted small">${esc(order.units)} × ${esc(order.product)} · ${formatDate(order.pickup, { year: true, time: true })}</p>${extra ? `<p class="muted small">${money(subtotal)} order + ${money(extra)} extra</p>` : ""}</div><strong data-order-total>${money(calculateOrderTotal(order))}</strong></div><div class="order-actions"><label class="check-row"><input data-field="order-paid" type="checkbox" ${order.paid ? "checked" : ""}> Paid</label><label class="check-row"><input data-field="order-done" type="checkbox" ${order.done ? "checked" : ""}> Fulfilled</label><label style="margin:0">Extra / tip ($)<input data-field="order-extra" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(extra)}" style="width:110px;margin-left:7px"></label><button class="button danger small-button" data-action="delete-order">Delete</button></div></article>`; }).join("")}</div>` : `<section class="panel">${emptyInline("No orders yet", "Add the first customer order with the form above.")}</section>`}
     </section>`;
 }
 
@@ -319,6 +351,21 @@ function selectedCostRecipe() {
   return state.recipes[ui.costRecipeIndex] || state.recipes[0];
 }
 
+function pricingForRecipe(name) {
+  return state.pricing[name] || { unitPrice: "", bundleQuantity: "", bundlePrice: "" };
+}
+
+function selectedPricing() {
+  return pricingForRecipe(selectedCostRecipe()?.name);
+}
+
+function setSelectedPricing(field, value) {
+  const name = selectedCostRecipe().name;
+  state.pricing[name] = { ...pricingForRecipe(name), [field]: value };
+  saveState();
+  updateCostResult();
+}
+
 function activeLaborMinutes() {
   return state.labor.minutesByRecipe[selectedCostRecipe()?.name] ?? "";
 }
@@ -326,12 +373,23 @@ function activeLaborMinutes() {
 function costResultMarkup() {
   try {
     const recipe = selectedCostRecipe();
-    const result = calculateUnitCost(recipe, state.costs, ui.costPieceWeight, ui.sellingPrice, {
+    const pricing = selectedPricing();
+    const result = calculateUnitCost(recipe, state.costs, ui.costPieceWeight, pricing.unitPrice, {
       hourlyRate: state.labor.hourlyRate,
       activeMinutes: activeLaborMinutes()
     });
     if (result.missing.length) return `<div class="callout"><div aria-hidden="true">i</div><p><b>Add ${result.missing.length} price${result.missing.length === 1 ? "" : "s"} to finish</b>Missing: ${esc(result.missing.join(", "))}</p></div>`;
-    return `<div class="scale-summary"><div><span>Ingredients</span><strong>${money(result.unitCost)}</strong></div><div><span>Labor</span><strong>${money(result.laborUnitCost)}</strong></div><div><span>True cost</span><strong>${money(result.totalUnitCost)}</strong></div></div><div class="callout"><div aria-hidden="true">$</div><p><b>${ui.sellingPrice === "" ? "Add a selling price" : `${money(result.margin)} margin per piece`}</b>${fmt(result.batchYield)} pieces per base batch · ${money(result.laborBatchCost)} labor per batch${ui.sellingPrice === "" ? "" : ` · ${money(ui.sellingPrice)} selling price`}</p></div><p class="muted small">True cost includes ingredients and active labor. Packaging, utilities, transaction fees, and overhead are not yet included.</p>`;
+    const bundleQuantity = Number(pricing.bundleQuantity);
+    const bundlePrice = Number(pricing.bundlePrice);
+    const hasBundle = Number.isInteger(bundleQuantity) && bundleQuantity > 0 && Number.isFinite(bundlePrice) && bundlePrice >= 0;
+    const bundleCost = result.totalUnitCost * bundleQuantity;
+    const bundleMargin = bundlePrice - bundleCost;
+    const hasUnitPrice = pricing.unitPrice !== "" && Number.isFinite(Number(pricing.unitPrice));
+    return `<div class="scale-summary"><div><span>Ingredients</span><strong>${money(result.unitCost)}</strong></div><div><span>Labor</span><strong>${money(result.laborUnitCost)}</strong></div><div><span>True cost</span><strong>${money(result.totalUnitCost)}</strong></div></div>
+      ${hasUnitPrice ? `<div class="callout"><div aria-hidden="true">1</div><p><b>${money(result.margin)} margin per single roll</b>${money(pricing.unitPrice)} price · ${money(result.totalUnitCost)} true cost</p></div>` : ""}
+      ${hasBundle ? `<div class="callout" style="margin-top:10px"><div aria-hidden="true">${bundleQuantity}</div><p><b>${money(bundleMargin)} margin on ${bundleQuantity} for ${money(bundlePrice)}</b>${money(bundlePrice / bundleQuantity)} effective price per roll · ${money(bundleCost)} true bundle cost</p></div>` : ""}
+      ${!hasUnitPrice && !hasBundle ? `<div class="callout"><div aria-hidden="true">$</div><p><b>Add a single or bundle price</b>Saved pricing will also prefill new customer orders.</p></div>` : ""}
+      <p class="muted small">${fmt(result.batchYield)} pieces per base batch · ${money(result.laborBatchCost)} labor per batch. Packaging, utilities, transaction fees, and overhead are not yet included.</p>`;
   } catch (error) {
     return `<div class="callout"><div aria-hidden="true">!</div><p>${esc(error.message)}</p></div>`;
   }
@@ -348,7 +406,7 @@ function costsView() {
       <section class="panel wheat">
         <div class="panel-head"><div><p class="eyebrow">Margin check</p><h2>Cost per piece</h2></div></div>
         <div class="field"><label for="cost-recipe">Recipe</label><select id="cost-recipe">${state.recipes.map((recipe, index) => `<option value="${index}" ${index === ui.costRecipeIndex ? "selected" : ""}>${esc(recipe.name)}</option>`).join("")}</select></div>
-        <div class="form-grid"><div class="field"><label for="cost-weight">Piece weight (g)</label><input id="cost-weight" type="number" min="1" value="${esc(ui.costPieceWeight)}"></div><div class="field"><label for="selling-price">Selling price ($)</label><input id="selling-price" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(ui.sellingPrice)}" placeholder="0.00"></div><div class="field"><label for="hourly-rate">Your hourly rate ($)</label><input id="hourly-rate" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(state.labor.hourlyRate)}" placeholder="25.00"></div><div class="field"><label for="active-minutes">Active labor per batch (minutes)</label><input id="active-minutes" type="number" min="0" step="1" inputmode="numeric" value="${esc(activeLaborMinutes())}" placeholder="120"></div></div>
+        <div class="form-grid"><div class="field"><label for="cost-weight">Piece weight (g)</label><input id="cost-weight" type="number" min="1" value="${esc(ui.costPieceWeight)}"></div><div class="field"><label for="selling-price">Single-roll price ($)</label><input id="selling-price" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(selectedPricing().unitPrice)}" placeholder="0.00"></div><div class="field"><label for="bundle-quantity">Bundle quantity</label><input id="bundle-quantity" type="number" min="1" step="1" inputmode="numeric" value="${esc(selectedPricing().bundleQuantity)}" placeholder="5"></div><div class="field"><label for="bundle-price">Bundle price ($)</label><input id="bundle-price" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(selectedPricing().bundlePrice)}" placeholder="15.00"></div><div class="field"><label for="hourly-rate">Your hourly rate ($)</label><input id="hourly-rate" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(state.labor.hourlyRate)}" placeholder="25.00"></div><div class="field"><label for="active-minutes">Active labor per batch (minutes)</label><input id="active-minutes" type="number" min="0" step="1" inputmode="numeric" value="${esc(activeLaborMinutes())}" placeholder="120"></div></div>
         <div id="cost-result">${costResultMarkup()}</div>
       </section>
     </div>`;
@@ -364,7 +422,7 @@ function backupView() {
     <div class="grid">
       <section class="panel">
         <div class="panel-head"><div><p class="eyebrow">Export</p><h2>Download a full backup</h2></div></div>
-        <p>Your recipes, batches, notes, orders, costs, labor settings, and compressed photos will be saved as one JSON file.</p>
+        <p>Your recipes, batches, notes, orders, pricing, costs, labor settings, and compressed photos will be saved as one JSON file.</p>
         <p class="muted small">Current ledger size: ${size > 1024 * 1024 ? `${fmt(size / 1024 / 1024, 2)} MB` : `${fmt(size / 1024, 1)} KB`}</p>
         <button class="button primary" data-action="export-backup">Download backup</button>
       </section>
@@ -558,7 +616,9 @@ document.addEventListener("input", (event) => {
   if (event.target.id === "starter-reserve") { ui.starter.reserve = event.target.value; updateStarterResult(); }
   if (event.target.id === "starter-seed") { ui.starter.seed = event.target.value; updateStarterResult(); }
   if (event.target.id === "cost-weight") { ui.costPieceWeight = event.target.value; updateCostResult(); }
-  if (event.target.id === "selling-price") { ui.sellingPrice = event.target.value; updateCostResult(); }
+  if (event.target.id === "selling-price") setSelectedPricing("unitPrice", event.target.value);
+  if (event.target.id === "bundle-quantity") setSelectedPricing("bundleQuantity", event.target.value);
+  if (event.target.id === "bundle-price") setSelectedPricing("bundlePrice", event.target.value);
   if (event.target.id === "hourly-rate") {
     state.labor.hourlyRate = event.target.value;
     saveState(); updateCostResult();
@@ -576,6 +636,7 @@ document.addEventListener("input", (event) => {
     const batch = state.batches.find((item) => String(item.id) === card?.dataset.batchId);
     if (batch) { batch.notes = event.target.value; saveState(); }
   }
+  if (event.target.id === "units") updateOrderSuggestedPrice();
 });
 
 document.addEventListener("change", async (event) => {
@@ -586,14 +647,17 @@ document.addEventListener("change", async (event) => {
     render();
   }
   if (event.target.id === "cost-recipe") { ui.costRecipeIndex = Number(event.target.value); render(); }
+  if (event.target.id === "product") updateOrderSuggestedPrice();
 
   const orderCard = event.target.closest("[data-order-id]");
-  if (orderCard && ["order-paid", "order-done"].includes(event.target.dataset.field)) {
+  if (orderCard && ["order-paid", "order-done", "order-extra"].includes(event.target.dataset.field)) {
     const order = state.orders.find((item) => item.id === orderCard.dataset.orderId);
     if (order) {
       if (event.target.dataset.field === "order-paid") order.paid = event.target.checked;
       if (event.target.dataset.field === "order-done") order.done = event.target.checked;
+      if (event.target.dataset.field === "order-extra") order.extra = Math.max(0, Number(event.target.value) || 0);
       saveState();
+      if (event.target.dataset.field === "order-extra") render();
     }
   }
 
@@ -626,11 +690,12 @@ document.addEventListener("submit", (event) => {
     event.preventDefault();
     const form = new FormData(event.target);
     const units = Number(form.get("units"));
-    const price = Number(form.get("price"));
-    if (!Number.isInteger(units) || units <= 0 || !Number.isFinite(price) || price < 0) return toast("Enter a valid quantity and price.");
+    const subtotal = Number(form.get("subtotal"));
+    const extra = Number(form.get("extra") || 0);
+    if (!Number.isInteger(units) || units <= 0 || !Number.isFinite(subtotal) || subtotal < 0 || !Number.isFinite(extra) || extra < 0) return toast("Enter a valid quantity, subtotal, and extra amount.");
     state.orders.push({
       id: nextId("order"), customer: String(form.get("customer")).trim(), product: String(form.get("product")),
-      units, price, pickup: String(form.get("pickup") || ""), paid: false, done: false
+      units, subtotal, extra, pickup: String(form.get("pickup") || ""), paid: false, done: false
     });
     saveState(); render(); toast("Order added.");
   }

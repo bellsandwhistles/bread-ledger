@@ -61,12 +61,15 @@ const clone = (value) => JSON.parse(JSON.stringify(value));
 
 export function createInitialState() {
   return {
-    version: 3,
+    version: 4,
     recipes: clone(DEFAULT_RECIPES),
     batches: [],
     orders: [],
     costs: { Aquafaba: 0 },
     labor: { hourlyRate: "", minutesByRecipe: {} },
+    pricing: {
+      "Regular sourdough rolls": { unitPrice: "", bundleQuantity: 5, bundlePrice: 15 }
+    },
     settings: { defaultPieceWeight: 96 }
   };
 }
@@ -92,8 +95,13 @@ export function normalizeState(candidate) {
   const costs = candidate.costs && typeof candidate.costs === "object" ? { ...candidate.costs } : {};
   if (costs.Aquafaba === undefined) costs.Aquafaba = 0;
 
+  const pricing = candidate.pricing && typeof candidate.pricing === "object" ? clone(candidate.pricing) : {};
+  if (!pricing["Regular sourdough rolls"]) {
+    pricing["Regular sourdough rolls"] = { unitPrice: "", bundleQuantity: 5, bundlePrice: 15 };
+  }
+
   return {
-    version: 3,
+    version: 4,
     recipes,
     batches: Array.isArray(candidate.batches) ? candidate.batches : [],
     orders: Array.isArray(candidate.orders) ? candidate.orders : [],
@@ -104,6 +112,7 @@ export function normalizeState(candidate) {
         ? candidate.labor.minutesByRecipe
         : {}
     },
+    pricing,
     settings: {
       defaultPieceWeight: positiveNumber(candidate.settings?.defaultPieceWeight, 96)
     }
@@ -211,6 +220,30 @@ export function calculateUnitCost(recipe, costs, pieceWeight, sellingPrice = 0, 
     batchYield,
     margin: Number(sellingPrice || 0) - totalUnitCost
   };
+}
+
+export function calculateOrderSubtotal(units, pricing = {}) {
+  const quantity = Number(units);
+  if (!Number.isInteger(quantity) || quantity <= 0) throw new Error("Enter a positive whole-number quantity.");
+
+  const bundleQuantity = Number(pricing.bundleQuantity);
+  const bundlePrice = Number(pricing.bundlePrice);
+  const enteredUnitPrice = pricing.unitPrice === "" || pricing.unitPrice === undefined ? NaN : Number(pricing.unitPrice);
+  const hasBundle = Number.isInteger(bundleQuantity) && bundleQuantity > 0 && Number.isFinite(bundlePrice) && bundlePrice >= 0;
+  const unitPrice = Number.isFinite(enteredUnitPrice) && enteredUnitPrice >= 0
+    ? enteredUnitPrice
+    : hasBundle ? bundlePrice / bundleQuantity : 0;
+  const bundles = hasBundle ? Math.floor(quantity / bundleQuantity) : 0;
+  const singles = hasBundle ? quantity % bundleQuantity : quantity;
+  const subtotal = bundles * bundlePrice + singles * unitPrice;
+
+  return { subtotal, bundles, singles, unitPrice, bundleQuantity, bundlePrice, hasBundle };
+}
+
+export function calculateOrderTotal(order) {
+  const legacySubtotal = Number(order?.units || 0) * Number(order?.price || 0);
+  const subtotal = Number.isFinite(Number(order?.subtotal)) ? Number(order.subtotal) : legacySubtotal;
+  return subtotal + (Number(order?.extra) || 0);
 }
 
 export function nextId(prefix = "item") {
